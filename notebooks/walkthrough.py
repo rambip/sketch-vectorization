@@ -55,8 +55,19 @@ async def _():
 def _(mo):
     mo.md(r"""
     # From sketch to vector graphics
+    """)
+    return
 
 
+@app.cell(hide_code=True)
+async def _(DATA_DIR, show_example):
+    await show_example(DATA_DIR / "sketches/butterfly.png")
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     You probably have already heard about SVG, or Scalable Vector Graphics. It is a file format that represents images as a collection of curves, instead of pixels. This allows to have very small files, and to scale them without losing quality.
 
     But SVG can be complicated and counter-intuitive to create. Some artists prefer staying on pen and paper because of the expressivity this provide.
@@ -80,7 +91,7 @@ def _(mo):
 
     Let's start with the central idea: we want to take a photography of a sketch as input, and return a SVG made up of a few curves
 
-    ![](../images/illustration_butterfly.png)
+    ![](https://raw.githubusercontent.com/rambip/sketch-vectorization/refs/heads/main/images/illustration_butterfly.png)
 
     In a nushell, here is what we do:
     - we apply **preprocessing** to translate the image into a black and white mask
@@ -725,12 +736,6 @@ def _(mo, set_options):
             "status_function": lambda x, title: mo.status.progress_bar(x, title=title),
         }
     )
-    return
-
-
-@app.cell
-async def _(DATA_DIR, show_example):
-    await show_example(DATA_DIR / "sketches/butterfly.png")
     return
 
 

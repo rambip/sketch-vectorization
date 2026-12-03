@@ -1,0 +1,775 @@
+{
+ "version": "1",
+ "metadata": {
+  "marimo_version": "0.26.0"
+ },
+ "cells": [
+  {
+   "id": "Hbol",
+   "code_hash": "1f529a207a47390eb4da20bbe5a0cd4f",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "MJUe",
+   "code_hash": "e134667f4f56bd0c8aa08f1e3a24cad7",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h1 id=\"from-sketch-to-vector-graphics\">From sketch to vector graphics</h1></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "vblA",
+   "code_hash": "889a21c4e3f347b89f7e97a27a65588a",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/14f0c9712469106ba78722d3689579b7.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "bkHC",
+   "code_hash": "a5193edde7ec041f06393c7ec58f8ba4",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">You probably have already heard about SVG, or Scalable Vector Graphics. It is a file format that represents images as a collection of curves, instead of pixels. This allows to have very small files, and to scale them without losing quality.</span>\n<span class=\"paragraph\">But SVG can be complicated and counter-intuitive to create. Some artists prefer staying on pen and paper because of the expressivity this provide.</span>\n<span class=\"paragraph\">So naturally, people have tried to convert raster images (or photographs) of drawn sketches and convert them to SVG.</span>\n<span class=\"paragraph\">This (this notebook and the library it uses) is our attempt to re-implement the paper <a href=\"https://www-sop.inria.fr/reves/Basilic/2016/FLB16/fidelity_simplicity.pdf\" rel=\"noopener noreferrer\" target=\"_blank\">Fidelity vs. Simplicity: a Global Approach to Line Drawing Vectorization</a>.\nIt started up as a School project (Telecom Paris), but I ended up spending a lot of time on it, to create a usable library.</span>\n<span class=\"paragraph\">In this notebook, we will try to give a complete overview of the techniques used and the implementation choices we made.</span>\n<span class=\"paragraph\">We strongly advise to read the paper a first time before looking at the notebook. Except for some details, it is well written and have nice illustrations.</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "lEQa",
+   "code_hash": "dba234baf2c0fad6abfb5398b4db8f20",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"pipeline\">Pipeline</h2>\n<span class=\"paragraph\">Let's start with the central idea: we want to take a photography of a sketch as input, and return a SVG made up of a few curves</span>\n<span class=\"paragraph\"><img alt=\"\" src=\"https://raw.githubusercontent.com/rambip/sketch-vectorization/refs/heads/main/images/illustration_butterfly.png\" /></span>\n<span class=\"paragraph\">In a nushell, here is what we do:</span>\n<ul>\n<li>we apply <strong>preprocessing</strong> to translate the image into a black and white mask</li>\n<li>we create a <strong>skeleton</strong> and convert it to a graph (chains of pixels)</li>\n<li>we use <strong>hypergraph optimization</strong> to find the optimal curves to approximate these chains of pixels</li>\n</ul></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "PKri",
+   "code_hash": "a1dc7770be51e11aff81ea2009fd8922",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Here is the image we will use for demonstration purposes:</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "Xref",
+   "code_hash": "4b7d2bb681bfed381e08373c08611b22",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "SFPL",
+   "code_hash": "85482c7dc9445984cc9575575472f0b3",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/d38e3cd2e5bb36aecae72f83cc4ebcf9.png\", \"__metadata__\": {\"image/png\": {\"width\": 529, \"height\": 434}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "BYtC",
+   "code_hash": "f9ac7ac27bf12886aa47e112bb3c9b3f",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"preprocessing\">Preprocessing</h2>\n<span class=\"paragraph\">Before doing anything, we need a binary representation of our drawing: black and white pixels, not gray.</span>\n<span class=\"paragraph\">The paper uses advanced trapped-ball and paint-filling techniques, but that would be a lot of work, to be honnest. And not that interesting !</span>\n<span class=\"paragraph\">Because I'm lazy, I was wondering: what if we cloud cheat ? Going from someone's drawing to a logo-like black and white image sounds a lot like a <a href=\"https://en.wikipedia.org/wiki/Neural_style_transfer\" rel=\"noopener noreferrer\" target=\"_blank\">Style transfer</a>:</span>\n<span class=\"paragraph\"><img alt=\"\" src=\"https://s3.amazonaws.com/book.keras.io/img/ch8/style_transfer.png\" /></span>\n<span class=\"paragraph\">We are in 2025 after all, since we don't have a huge brain and a lot of time, maybe we could use a GPU and a lot of data instead ?</span>\n<span class=\"paragraph\">So, that's what I did !</span>\n<span class=\"paragraph\">Basically, I followed a simple recipe:</span>\n<ol>\n<li>Get a good quality SVG dataset (<a href=\"https://huggingface.co/datasets/OmniSVG/MMSVG-Icon\" rel=\"noopener noreferrer\" target=\"_blank\">this one</a>)</li>\n<li>Convert the SVG to a sketch-like black and white representation</li>\n<li>Add different kind of noises and texture to simulate drawing on paper</li>\n<li>Train a CNN to denoise the images.</li>\n</ol>\n<span class=\"paragraph\">This was not very hard conceptually, if you're curious you can look at the notebooks \"cnn.py\" and \"svg_dataset.py\" in one of these places:</span>\n<ul>\n<li><a href=\"https://github.com/rambip/sketch-vectorization/tree/main/notebooks/\" rel=\"noopener noreferrer\" target=\"_blank\">https://github.com/rambip/sketch-vectorization/tree/main/notebooks/</a> -&gt; the code</li>\n<li><a href=\"https://github.com/rambip/sketch-vectorization/tree/main/notebooks/__marimo\" rel=\"noopener noreferrer\" target=\"_blank\">https://github.com/rambip/sketch-vectorization/tree/main/notebooks/__marimo</a>__ -&gt; the exported notebooks</li>\n</ul></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "RGSE",
+   "code_hash": "22c0bec7cc01f38aad308242676d96b0",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><details>\n<summary>\nIn a nutshell, a few lessons we learned:\n</summary>\n<span class=\"markdown prose dark:prose-invert contents\"><ul>\n<li>the noise must really look like your test images. Otherwise, you're too much out of distribution and the model can't learn properly.</li>\n<li>There is a tradeoff for the resolution: we want a model that can process large images, but it's more costly to train.</li>\n<li><strong>Don't try a small model</strong>. I thought that a model with an inner dimension of 8 and 4 layers was enough, but it was not the case. Don't fear the overfitting: if you train for long enough and you have diverse enough datapoints, your model will generalize even if it has a lot of parameters. If that seems counter-intuitive to you, go read about <a href=\"https://en.wikipedia.org/wiki/Double_descent\" rel=\"noopener noreferrer\" target=\"_blank\">Double Descent</a></li>\n<li>residual connections work really well. We ended up adding them at each layer.</li>\n<li>The loss is key. We started with BCE, but the model had too much false negative, which broke the connectivity of the figure. We used our custom loss instead, <marimo-tex class=\"arithmatex\">||(L = L_1 + \\lambda L_2||)</marimo-tex> where <marimo-tex class=\"arithmatex\">||(L_1||)</marimo-tex> penalized false negatives and <marimo-tex class=\"arithmatex\">||(L_2||)</marimo-tex> penalized overall positives.</li>\n</ul>\n<span class=\"paragraph\">We ended up with:</span>\n<ul>\n<li>3000 data points of 256x256</li>\n<li>8 layers of 3x3 convolutions, with a direct residual connection from the input to the output</li>\n<li>an inner dimension of 32</li>\n<li>SiLU activation function</li>\n<li>50 epochs, with a batch size of 50</li>\n<li>running on T4 gpus for something like 20min</li>\n</ul></span>\n</details>\n\n<span class=\"paragraph\">But now, let's try it !</span>\n<span class=\"paragraph\">We converted it to ONNX format, so it can run without a gpu.</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "Kclp",
+   "code_hash": "ebdf9e31338f739c18d7121999a502b7",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/c66c29d6c457b0be48199f30d27f6a72.png\", \"__metadata__\": {\"image/png\": {\"width\": 492, \"height\": 419}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "emfo",
+   "code_hash": "1b5e3c90cb2c0a5e618e7e5624468b15",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Since the model is not perfect, there are still a few artefacts in the image.\nTo remove them, we use a simple gaussian filter before thresholding.</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "Hstk",
+   "code_hash": "ab0269950ef803fdcefb8f0d70d8e23c",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/a391d9860d3554da377f1695f622f3e4.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "nWHF",
+   "code_hash": "0651b773f77cd48dc15017081997bc6f",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Next, we compute the thickness of the drawing using erosion. For each pixel <marimo-tex class=\"arithmatex\">||(P||)</marimo-tex>, we want to get the number of time we have to \"erode\" the image before <marimo-tex class=\"arithmatex\">||(P||)</marimo-tex> disappear.</span>\n<blockquote>\n<span class=\"paragraph\">Note: erosion consists in taking the minimum value of all pixels in a 3x3 neighborhood.</span>\n</blockquote></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "iLit",
+   "code_hash": "fe9ab6b352edd8151a67b410bb32e784",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/56797a31ffd8d31729cdc47f33642b60.png\", \"__metadata__\": {\"image/png\": {\"width\": 492, \"height\": 419}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "ZHCJ",
+   "code_hash": "517d7ceb853a2a37401ff85ec396f421",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"skeleton-and-topological-graph\">Skeleton and topological graph</h2>\n<span class=\"paragraph\">Once we have a nice black and white image, we can create the skeleton very easily using iterative thining.</span>\n<blockquote>\n<span class=\"paragraph\">A <strong>skeleton</strong> is a new binary image where all pixels have only 2 neighbors, like this:</span>\n<span class=\"paragraph\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 450 150\" width=\"400px\"> <defs> <style> .grid-bg { fill: #e0e0e0; } .pixel { fill: black; stroke: #333; stroke-width: 1; } .touch { fill: #888; } </style> </defs>  <!-- Grid 1 --> <g transform=\"translate(10, 10)\"> <rect class=\"grid-bg\" width=\"130\" height=\"130\" rx=\"5\"/> <g transform=\"translate(25, 25)\"> <!-- Pixels --> <rect class=\"pixel\" x=\"28\" y=\"28\" width=\"24\" height=\"24\"/> <rect class=\"pixel\" x=\"54\" y=\"28\" width=\"24\" height=\"24\"/> <rect class=\"pixel\" x=\"2\" y=\"54\" width=\"24\" height=\"24\"/> <!-- Touch points --> <circle class=\"touch\" cx=\"53\" cy=\"40\" r=\"5\"/> <circle class=\"touch\" cx=\"27\" cy=\"53\" r=\"5\"/> </g> </g>  <!-- Grid 2 --> <g transform=\"translate(160, 10)\"> <rect class=\"grid-bg\" width=\"130\" height=\"130\" rx=\"5\"/> <g transform=\"translate(25, 25)\"> <!-- Pixels --> <rect class=\"pixel\" x=\"54\" y=\"2\" width=\"24\" height=\"24\"/> <rect class=\"pixel\" x=\"28\" y=\"28\" width=\"24\" height=\"24\"/> <rect class=\"pixel\" x=\"2\" y=\"54\" width=\"24\" height=\"24\"/> <!-- Touch points --> <circle class=\"touch\" cx=\"53\" cy=\"27\" r=\"5\"/> <circle class=\"touch\" cx=\"27\" cy=\"53\" r=\"5\"/> </g> </g>  <!-- Grid 3 --> <g transform=\"translate(310, 10)\"> <rect class=\"grid-bg\" width=\"130\" height=\"130\" rx=\"5\"/> <g transform=\"translate(25, 25)\"> <!-- Pixels --> <rect class=\"pixel\" x=\"2\" y=\"28\" width=\"24\" height=\"24\"/> <rect class=\"pixel\" x=\"28\" y=\"28\" width=\"24\" height=\"24\"/> <rect class=\"pixel\" x=\"54\" y=\"28\" width=\"24\" height=\"24\"/> <!-- Touch points --> <circle class=\"touch\" cx=\"27\" cy=\"40\" r=\"5\"/> <circle class=\"touch\" cx=\"53\" cy=\"40\" r=\"5\"/> </g> </g> </svg></span>\n</blockquote>\n<span class=\"paragraph\">Hopefuly, this is already implemented in <code>scikit-learn</code>.</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "ROlb",
+   "code_hash": "e07b25626292f2d24393410c443dbbc7",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "qnkX",
+   "code_hash": "48fee484366406e03de7f8727450763a",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/23512d7f50d59a4dcedb3a182a4c52fe.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "TqIu",
+   "code_hash": "c7051d04b44518b552d812caa3768ccd",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Once we have this graph, we traverse it in order to get the pixel chains.</span>\n<span class=\"paragraph\">This is not explained explicitely in the original paper, but the trick is to look at the <strong>number of neighbours</strong> in the skeleton. Indeed, most nodes in the skeleton have only 2 neighbours. If it is not the case, we call it a \"special\" pixel or an \"endpoint\".</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "Vxnm",
+   "code_hash": "dba9d1b53ecc64f6f1112a3d93887f02",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/53ec33a558b30181f8379b639f0916d2.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "DnEU",
+   "code_hash": "cec35028fa8e22fc62fc4a028a98ecff",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">We use this information to perform a graph traversal, from arbitrary pixels to these \"special\" pixels.\nFor the special case of loops, we break them into a chain that ends where it starts.</span>\n<span class=\"paragraph\">We get a list of pixel \"chains\":</span>\n<blockquote>\n<span class=\"paragraph\">Note: we have to be careful about \"clusters\". If you zoom in on the previous image, you will see clusters of pixels with at least 3 neighbours. We merge them into one single mega-pixel when it's the case.</span>\n</blockquote></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "ulZA",
+   "code_hash": "942a8862f7c9f393f7109b65affc7e79",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/d6f3ca21129f95691b3e571b7553ebe6.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "ecfG",
+   "code_hash": "764772a923718b40cd5cac5e6ffef673",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Let's remove the pixel chains that are too small:</span>\n<blockquote>\n<span class=\"paragraph\">Note: we only remove small pixel chains that don't affect the <em>connectivity</em>, like chains that have a dead end or multiple chains that start and end at the same place.</span>\n</blockquote></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "Pvdt",
+   "code_hash": "d918d142a4ac5efd8a6ffc1baca654ed",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/cbe45cbe3819e2daaba1f0373db55326.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "ZBYS",
+   "code_hash": "4cb1ac11455f18f8f3b61c3b7a05397f",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Now that he have a clean skeleton, the goal will be to approximate as well as possible using <a href=\"https://pomax.github.io/bezierinfo/\" rel=\"noopener noreferrer\" target=\"_blank\">Bezier curves</a>.</span>\n<span class=\"paragraph\">This was not explicit in the paper, but fitting a bezier on a chain of pixel is pretty cheap once you have the right representation.</span>\n<span class=\"paragraph\">You want to minimize <marimo-tex class=\"arithmatex\">||(\\mathcal L(\\omega) = \\sum_t ||B(\\omega)_t - C_t||^2||)</marimo-tex> where <marimo-tex class=\"arithmatex\">||(\\omega||)</marimo-tex> are the 8 parameters of our bezier curve, <marimo-tex class=\"arithmatex\">||(B(\\omega)||)</marimo-tex> is the list of positions of the bezier with parameters <marimo-tex class=\"arithmatex\">||(\\omega||)</marimo-tex>, and <marimo-tex class=\"arithmatex\">||(C||)</marimo-tex> is the list of positions in our pixel chains.</span>\n<span class=\"paragraph\">For a fixed <marimo-tex class=\"arithmatex\">||(t||)</marimo-tex>, we know that <marimo-tex class=\"arithmatex\">||(\\omega \\to B(\\omega)_t||)</marimo-tex> is linear, and we can construct the transformation matrix pretty easily. This means that the problems boils down to a <strong>linear least-square problem</strong> (see <a href=\"https://en.wikipedia.org/wiki/Linear_least_squares#Applications\" rel=\"noopener noreferrer\" target=\"_blank\">this wiki page</a> for more information)</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "aLJB",
+   "code_hash": "370cd336a839f5ea0db795b400bd106b",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "nHfw",
+   "code_hash": "4aca0b223675c3822221dcf7185b09d1",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/8086f728b2f9cd5b9e127673e9cc4f0c.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "xXTn",
+   "code_hash": "841354f833772d8183ffff27481fd189",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">This already looks pretty good, but we see that some curves fit better than other. This is because in our skeleton, some chains of pixels where very long and with complicated shapes.\nTo solve this problem, we split our pixel chains into pieces when the fitting error is too high.</span>\n<blockquote>\n<span class=\"paragraph\">Note that we modified the original metric used for fitting. Instead of using <marimo-tex class=\"arithmatex\">||(\\sum_{i=1}^n \\|p_i - q_i\\|^2||)</marimo-tex> (total distance between the 2 pixel chains), we use :</span>\n<span class=\"paragraph\"><marimo-tex class=\"arithmatex\">||(\\displaystyle \\frac{\\sum_{i=1}^n \\|p_i - q_i\\|^2}{\\ln(n)}||)</marimo-tex></span>\n<span class=\"paragraph\">This ensures that long chains that are almost perfect will not be split, and so we get fewer refined parts.</span>\n</blockquote>\n<span class=\"paragraph\">Here is what we get:</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "AjVT",
+   "code_hash": "0d304469c328ff93846ddd64a0317ad5",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/da8e311e588147ed2adbcacbf88c2a20.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "pHFh",
+   "code_hash": "a38968a28f86ef642130569adde2cf6e",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">The pixel chains seem simpler this way. Let's check that the curves fit better this time:</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "NCOB",
+   "code_hash": "50bbd517e88052509c44079c878c050f",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><div style='display: flex;flex: 1;flex-direction: row;justify-content: space-between;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-mime-renderer data-mime='&quot;application/vnd.marimo+mimebundle&quot;' data-data='&quot;{&#92;&quot;image/png&#92;&quot;: &#92;&quot;./@file/83c7c571300a7ed7133e3a33edfc0120.png&#92;&quot;, &#92;&quot;__metadata__&#92;&quot;: {&#92;&quot;image/png&#92;&quot;: {&#92;&quot;width&#92;&quot;: 516, &#92;&quot;height&#92;&quot;: 410}}}&quot;'></marimo-mime-renderer><marimo-mime-renderer data-mime='&quot;application/vnd.marimo+mimebundle&quot;' data-data='&quot;{&#92;&quot;image/png&#92;&quot;: &#92;&quot;./@file/58e85d905b8b2ffff6c1ee1c154e5eab.png&#92;&quot;, &#92;&quot;__metadata__&#92;&quot;: {&#92;&quot;image/png&#92;&quot;: {&#92;&quot;width&#92;&quot;: 516, &#92;&quot;height&#92;&quot;: 410}}}&quot;'></marimo-mime-renderer></div><div style='display: flex;flex: 1;flex-direction: row;justify-content: space-between;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-mime-renderer data-mime='&quot;application/vnd.marimo+mimebundle&quot;' data-data='&quot;{&#92;&quot;image/png&#92;&quot;: &#92;&quot;./@file/eae9845ed3f919ad006554e9ffb7b7fd.png&#92;&quot;, &#92;&quot;__metadata__&#92;&quot;: {&#92;&quot;image/png&#92;&quot;: {&#92;&quot;width&#92;&quot;: 516, &#92;&quot;height&#92;&quot;: 410}}}&quot;'></marimo-mime-renderer><marimo-mime-renderer data-mime='&quot;application/vnd.marimo+mimebundle&quot;' data-data='&quot;{&#92;&quot;image/png&#92;&quot;: &#92;&quot;./@file/9019997fd6138474fc5b5e447f7a8486.png&#92;&quot;, &#92;&quot;__metadata__&#92;&quot;: {&#92;&quot;image/png&#92;&quot;: {&#92;&quot;width&#92;&quot;: 516, &#92;&quot;height&#92;&quot;: 410}}}&quot;'></marimo-mime-renderer></div></div>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "aqbW",
+   "code_hash": "11b373179e9e8d24a0dc11eb2335695d",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Now, we have to implement what is probably the most difficult part of the paper: the global optimisation.</span>\n<span class=\"paragraph\">Here is the intuition: if there are multiple chains of pixels that could be joined into a nice curve, we do it. But we have to be careful about which chains we join !</span>\n<span class=\"paragraph\">We will manipulate sequences of edges, that we call <strong>hyperedges</strong>.\nThis optimisation process is based on the idea of doing <strong>perturbations</strong> on these sequences.</span>\n<span class=\"paragraph\">Since the paper leaves room for interpretation on how to implement, we implemented it in a slightly different (but similar) way as they describe.</span>\n<span class=\"paragraph\">We first sample pairs of hyperedges <marimo-tex class=\"arithmatex\">||((U, V)||)</marimo-tex> such that <marimo-tex class=\"arithmatex\">||(U||)</marimo-tex> end at a node that is anywhere inside <marimo-tex class=\"arithmatex\">||(V||)</marimo-tex>. We call such a configuation a \"T\" configuration.</span>\n<span class=\"paragraph\"><img alt=\"\" src=\"https://raw.githubusercontent.com/rambip/sketch-vectorization/refs/heads/main/images/schema_t.svg\" /></span>\n<span class=\"paragraph\">Note that hyperedges are oriented. Once we sample one \"T\", we can apply 6 different transformations:</span>\n<ul>\n<li>increase or decrease the degree of <marimo-tex class=\"arithmatex\">||(V||)</marimo-tex></li>\n<li>splitting V into 2 (if it has more than 3 nodes)</li>\n<li>overlaping V onto U (here, <marimo-tex class=\"arithmatex\">||(V||)</marimo-tex> will become <marimo-tex class=\"arithmatex\">||((y, x, c, d)||)</marimo-tex>)</li>\n<li>dissociating V from U (for that, the last edge of V\u202fmust be in U)</li>\n<li>merging V and U. This is only possible when the T is in the special configuration showed below:</li>\n</ul>\n<span class=\"paragraph\"><img alt=\"\" src=\"https://raw.githubusercontent.com/rambip/sketch-vectorization/refs/heads/main/images/schema_t2.svg\" /></span>\n<span class=\"paragraph\">We add a special transformation: <strong>reverse</strong>. As the name suggests, we reverse the order of all nodes in the sequence.</span>\n<span class=\"paragraph\">With the addition of this transformation, this is completely equivalent to the transformations proposed by the paper.</span>\n<span class=\"paragraph\">We try to chose the same parameters as the paper each time we can, to be able to compare results.</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "TRpd",
+   "code_hash": "5cd0502c6d50a9050762eeb4e6a5b3ea",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "TXez",
+   "code_hash": "429105c9eb6b5fc65e207b0de09a5436",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Optimizing curve network&quot;' data-total='23022' data-progress='23022' data-rate='3852.57' data-eta='0.0'></marimo-progress></div>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "dNNg",
+   "code_hash": "682122a4104fd52daca99526cbef647c",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": [
+    {
+     "type": "stream",
+     "name": null,
+     "text": "{\"image/png\": \"./@file/ae935daa5da35a63a54911667577a538.png\", \"__metadata__\": {\"image/png\": {\"width\": 572, \"height\": 454}}}",
+     "mimetype": "application/vnd.marimo+mimebundle"
+    }
+   ]
+  },
+  {
+   "id": "yCnT",
+   "code_hash": "8747cc8d8e3846f7322f8bbba9be518b",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/b1918fa1b54849e78886be97d9190e41.png\", \"__metadata__\": {\"image/png\": {\"width\": 996, \"height\": 506}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "wlCL",
+   "code_hash": "82b81541d4d9db3fa242bdb407f621bf",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/0e4ac880820b1dcb8e46d3ebc69fcff5.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "kqZH",
+   "code_hash": "5dd2b60f377872edb5eba64ff6ed3d9d",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">If you are viewing the interactive version, you can view the entire history of transformations done to the network of curves:</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "wAgl",
+   "code_hash": "378f549ff17269d680634a1aad7c58b6",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/html": "<marimo-ui-element object-id='wAgl-0' random-id='1bcce8cc-32e3-9952-d37d-9b04b9f72345'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;ba9e67a9e1d84882ad74fff14bcd31b6&quot;}' data-label='null' data-model-id='&quot;ba9e67a9e1d84882ad74fff14bcd31b6&quot;'></marimo-anywidget></marimo-ui-element>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "rEll",
+   "code_hash": "03039ad7841ab902e87dbc889f595a35",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">If we look closely, we see that some lines do not join exactly at the same point. It is logical, since every curve fitting is independent.\nThe way to fix this problem is specified in the paper, but not exactly.</span>\n<span class=\"paragraph\">We chose to implement what seemed like a reasonnable solution.</span>\n<span class=\"paragraph\">First for the point-edges junctions, we look again at all our \"T\" configurations (see above) and force the control point of the incoming curve to fall exactly on the other curve.</span>\n<span class=\"paragraph\">For the point-point junctions, we compute the barycenter <marimo-tex class=\"arithmatex\">||(B||)</marimo-tex> of all the points that are supposed to arrive at the same position, and we force the control point of each incoming edge to be <marimo-tex class=\"arithmatex\">||(B||)</marimo-tex>.</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "dGlV",
+   "code_hash": "b6a06caadd3d66610ef66c647e5d1f7e",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/0256062aa2654ec03666c0230b102fa9.png\", \"__metadata__\": {\"image/png\": {\"width\": 516, \"height\": 410}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "SdmI",
+   "code_hash": "3b28375ed01df12c4585813a20ba5d80",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"svg-export\">SVG export</h2>\n<span class=\"paragraph\">Here is the final result:</span></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "lgWD",
+   "code_hash": "fcb021b33e4b0c2b49bba076994f941d",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "yOPj",
+   "code_hash": "77eaffef7a2ce1a258c0f7c548251e01",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/html": "<svg width=\"256\" height=\"256\" xmlns=\"http://www.w3.org/2000/svg\">   <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4506173133850098\" d=\"M 131.67921273550076,55.6106009435143 C 148.71804281474445,83.10912936431453 127.44606014456117,108.89178067989943 130.11084749307,137.09567791956897\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4821428060531616\" d=\"M 197.74319444193463,184.01296143341474 C 189.19588943406762,166.49898836322507 167.8445798531955,141.58389087802215 150.0278118206993,147.61810092737366\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"2.3714284896850586\" d=\"M 164.99559935281806,134.12001477947408 C 153.2767372338314,132.54797061489066 142.9166284392532,136.7067762867712 130.11084749307,137.09567791956897\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5224719047546387\" d=\"M 130.11084749307,137.09567791956897 C 129.99559939112538,165.89146940313225 130.48540684409542,200.06274747274608 130.40248190277373,226.62869322289134\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.64130437374115\" d=\"M 185.2601834919314,202.78665606833044 C 176.38507363648887,189.09347165017414 170.21398715727167,170.93427863806448 151.4771368781108,159.99230202364316\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.8478261232376099\" d=\"M 164.99559935281806,134.12001477947408 C 174.35732558823207,119.0089256342986 202.17833807751384,133.54656982450823 201.70170270547766,108.26046228247122\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.7352941036224365\" d=\"M 201.70170270547766,108.26046228247122 C 196.27889251751304,86.66666666666751 209.9230368015685,64.33333333333248 206.16832549107036,42.247520042390704\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.605263113975525\" d=\"M 24.95030657874619,83.15051398499908 C 44.01788751130453,99.34246779333796 18.01824309950289,125.09677685625839 51.19321239088711,133.07431600218416\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.6333333253860474\" d=\"M 176.9999999999995,36.49913782034223 C 186.6666666666684,33.361248131732665 196.33333333333167,31.54747070238933 206.16832549107036,42.247520042390704\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.470588207244873\" d=\"M 90.67012152548965,145.6556720290124 C 76.32027054272888,151.82987978659764 52.56623313607901,173.68487178531944 49.54740990784557,188.80152885630378\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.7083333730697632\" d=\"M 24.95030657874619,83.15051398499908 Q 19.982908958281286,77.49999999999983 18.571411694766443,72.21629898662341\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.6644736528396606\" d=\"M 203.46182227619033,155.61813471374512 C 214.73213942779813,177.30331046239178 222.7301449333155,209.9247479246896 191.95464044483745,224.3660873866316\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.7364864349365234\" d=\"M 130.174341279228,171.07419137009697 C 138.94177355722354,195.56322702218296 167.64245259869796,238.33485536292994 191.95464044483745,224.3660873866316\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.8706896305084229\" d=\"M 51.19321239088711,133.07431600218416 C 70.63716867273882,141.7860084148749 88.58910902783893,135.57080855604136 108.49704848648807,126.25504979909846\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.6896551847457886\" d=\"M 147.3269497607165,84.0366063875021 C 164.4516389822595,75.70805166192142 159.3862965274812,106.42539016202653 145.49228198336817,90.67534100368788\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.454545497894287\" d=\"M 105.10099776263831,58.46098817656426 C 82.33333333333304,50.529259285072754 60.666666666667126,37.77238718426017 38.857246763032144,47.88904813988183\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.8478261232376099\" d=\"M 101.38955741320703,14.08573768889455 Q 110.3408652601367,24.692808709306924 112.3280474793023,36.62692699421937\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.9500000476837158\" d=\"M 203.46182227619033,155.61813471374512 C 190.44763024659244,136.54060373432688 176.25437616357226,144.06196145514326 164.99559935281806,134.12001477947408\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5\" d=\"M 120.71158235661733,35.8494183691292 C 131.12952088169374,42.21462918061347 119.72026266808943,51.25333618735182 131.67921273550076,55.6106009435143\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5\" d=\"M 115.61347897513198,236.79465176650746 C 104.55976689349882,215.66666666666652 111.11300646165651,194.33333333333377 105.43442863118369,171.83993048685522\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.52173912525177\" d=\"M 192.0250016111135,57.71235012162439 C 188.34716347534817,71.1945195461191 172.51417051014005,58.9583436771065 181.07817890758275,51.957337211336394\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4833333492279053\" d=\"M 148.4228574421965,177.00000000000017 C 161.91219061014073,186.66666666666595 163.3972337686866,196.3333333333339 169.32262885729855,205.99999999999977\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.6739130020141602\" d=\"M 52.879753874207566,109.21155558520677 C 44.53159419507473,108.09101083308298 43.858838366061974,94.3994745497834 51.665498323451644,91.54702076851873\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5909091234207153\" d=\"M 62.10679933120372,66.94247097659951 C 58.555398993074206,75.68950373725835 42.76185821169303,63.062458332774256 53.070752475443584,57.0555968885124\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.524999976158142\" d=\"M 53.070752475443584,57.0555968885124 C 59.19235115278492,52.00938530662748 68.17455737541962,60.562846600590206 62.10679933120372,66.94247097659951\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.671875\" d=\"M 73.63445362169298,216.31622798862895 Q 59.73402518524732,225.62301892434346 42.638036336454505,221.2717908612451\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.807692289352417\" d=\"M 58.031297559093034,147.63334605644565 Q 65.54157165789216,146.481606495646 65.52937775340808,137.15959976579416\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4354838132858276\" d=\"M 86.90399660021512,170.99999999999983 Q 76.40155683573688,185.99999999999983 74.13244998090252,200.99999999999986\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4900000095367432\" d=\"M 53.3354176077363,211.99999999999997 Q 56.894814989980134,187.50000000000003 81.4920968919529,162.99999999999994\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5\" d=\"M 145.49228198336817,90.67534100368788 C 146.49747474747474,88.6666666666666 144.58585858585877,86.33333333333351 147.3269497607165,84.0366063875021\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5\" d=\"M 83.69539450365735,86.05113626479798 Q 78.31593406593407,91.50000000000003 82.55002603370434,96.58583151250957\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.515625\" d=\"M 82.55002603370434,96.58583151250957 C 97.32591896432226,111.8813668997364 98.37162764228484,77.07187836031443 83.69539450365735,86.05113626479798\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5357142686843872\" d=\"M 181.07817890758275,51.957337211336394 C 184.65807017229577,48.2164408238625 191.22541637281756,53.27660646020782 192.0250016111135,57.71235012162439\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4021738767623901\" d=\"M 176.9999999999995,36.49913782034223 C 162.00000000000034,30.48888945394595 146.99999999999966,40.96397636107306 131.67921273550076,55.6106009435143\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5789474248886108\" d=\"M 186.93802743109123,101.97673462915876 C 181.60128933560907,108.51078959392999 171.6710976284611,96.47517734447592 177.3188848379705,92.02914241196645\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4736841917037964\" d=\"M 186.93802743109123,101.97673462915876 C 194.05067748083343,96.37728161083976 181.21086421255393,87.74312389300526 177.3188848379705,92.02914241196645\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.4806629419326782\" d=\"M 112.3280474793023,36.62692699421937 C 82.82110244374661,94.07137345655119 144.5168598198898,158.29437434676194 73.63445362169298,216.31622798862895\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5750000476837158\" d=\"M 130.40248190277373,226.62869322289134 C 131.00790616504543,234.87050445450143 121.53249342435271,239.25177609559793 115.61347897513198,236.79465176650746\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5535714626312256\" d=\"M 52.879753874207566,109.21155558520677 C 63.91998082734392,111.61103654265895 64.664974592072,89.46228120365546 51.665498323451644,91.54702076851873\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.8214285373687744\" d=\"M 112.3280474793023,36.62692699421937 C 127.02280632795512,40.065811633846884 125.34174881711593,22.91130426013727 134.99247867351494,17.457094325244306\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.5945945978164673\" d=\"M 58.031297559093034,147.63334605644565 C 29.32127548664795,170.64099884870348 28.168309493120443,195.9319282334479 42.638036336454505,221.2717908612451\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.725806474685669\" d=\"M 38.857246763032144,47.88904813988183 C 31.14809548733303,58.9169351869576 12.963778835018488,57.99848375937585 18.571411694766443,72.21629898662341\"/>\n  <path fill=\"none\" stroke=\"black\" stroke-width=\"1.7083333730697632\" d=\"M 24.95030657874619,83.15051398499908 Q 19.982908958281286,77.49999999999983 18.571411694766443,72.21629898662341\"/> </svg>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "fwwy",
+   "code_hash": "b18ad8db29c2696562b3944e6e793da5",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h1 id=\"gallery\">Gallery</h1></span>"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "LJZf",
+   "code_hash": "3e990973b6301fd024d4bb8072b3c31e",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "text/plain": ""
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "urSm",
+   "code_hash": "bffc603598362a6f7a99aca6f1d64a04",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/8e305c6bf0d7b009e8d8173ff516a84d.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "jxvo",
+   "code_hash": "d6c885efb1cade895127d32ab23101af",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/b07e1ca7f8b2abd3c7d59d31c86b86f6.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "mWxS",
+   "code_hash": "f4608c69fc20411eb3299ac1d2518cc4",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/050f7675670866e623a9f43c48b9fb8d.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "CcZR",
+   "code_hash": "36b86feeb56a5c0a8358ff5c5f671f15",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/8257654fb99a4a243f965ac1d08e7c96.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "YWSi",
+   "code_hash": "944477b2de1048295688030b5aa9dd2f",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/871ef2c7b9b574760d40a33acea97427.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "zlud",
+   "code_hash": "75c6abafa667942d1600f5ac4b92ebdb",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/092dc2091a2d7b957aeb2cb168f2c133.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "tZnO",
+   "code_hash": "d44b74e263d4b7b7e513d32074d46c88",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/cce75115595f12a68cc39eb55e85da40.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "xvXZ",
+   "code_hash": "4016013ed4ac9977cfe2c1219f7d4620",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/34cb6614a89641ecaa0a0776aa24ec65.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "CLip",
+   "code_hash": "9db40e1abe956f20f4d789e377164bc4",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/3538ee6e957158a598bb664d39552952.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "YECM",
+   "code_hash": "f9f1200d1174825ec7352b5ffb11f471",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/c3c4d3e80eddeed9d9c1f7db77d53693.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "cEAS",
+   "code_hash": "7ade3be5d880d36ad7935f9423d3073e",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/e69673512c898f7d772ff593a22fecd1.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "iXej",
+   "code_hash": "25455b8f3f7721eccd6e8982dd17762f",
+   "outputs": [
+    {
+     "type": "data",
+     "data": {
+      "application/vnd.marimo+mimebundle": "{\"image/png\": \"./@file/6b09bf0ee64fd81c05f19cd2549b876c.png\", \"__metadata__\": {\"image/png\": {\"width\": 1190, \"height\": 490}}}"
+     }
+    }
+   ],
+   "console": []
+  },
+  {
+   "id": "EJmg",
+   "code_hash": "d41d8cd98f00b204e9800998ecf8427e",
+   "outputs": [],
+   "console": []
+  }
+ ]
+}
